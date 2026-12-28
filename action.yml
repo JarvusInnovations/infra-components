@@ -2,8 +2,20 @@ name: 'Release: Publish PR'
 description: 'Publish a new release after a release PR gets merged'
 inputs:
   github-token:
-    description: 'GitHub token'
+    description: >-
+      Token used to create the release. With a personal access token, workflows
+      that run `on: release` start by themselves. With the built-in
+      `github.token` they do not: name them in `dispatch-workflows`.
     required: true
+  dispatch-workflows:
+    description: >-
+      Optional workflow file names, separated by newlines, spaces or commas
+      (e.g. `publish.yml`), to start with `workflow_dispatch` at the release tag
+      after the release is created. Each must declare a `release-tag` input. The
+      job needs `permissions` of `contents: write` and `actions: write`.
+      Default: none are started.
+    required: false
+    default: ''
 outputs:
   release-tag:
     description: "Name of release tag"
@@ -37,3 +49,13 @@ runs:
       body: '${{ steps.configure.outputs.release-body }}'
       draft: false
       prerelease: ${{ steps.configure.outputs.release-prerelease }}
+
+  - name: Start workflows for the release
+    if: github.event.pull_request.merged == true && inputs.dispatch-workflows != ''
+    shell: bash
+    run: ${{ github.action_path }}/dispatch.sh
+    env:
+      DISPATCH_WORKFLOWS: ${{ inputs.dispatch-workflows }}
+      RELEASE_TAG: ${{ steps.configure.outputs.release-tag }}
+      GH_REPO: ${{ github.repository }}
+      GH_TOKEN: ${{ inputs.github-token }}
