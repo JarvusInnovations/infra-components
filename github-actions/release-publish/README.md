@@ -7,24 +7,24 @@ Creates the tag and GitHub release when a `Release: vX.Y.Z` pull request is merg
 | Input | Required | Default | Description |
 | --- | --- | --- | --- |
 | `github-token` | yes | — | Token used to create the release and to start the workflows in `dispatch-workflows`. |
-| `dispatch-workflows` | no | `''` (none) | Workflow file names, separated by newlines, spaces or commas, to start at the release tag after the release is created. |
+| `dispatch-workflows` | no | `''` (none) | Workflow file names, separated by newlines, spaces or commas, to start at the release tag after the release is created. Skipped when `github-token` is not the built-in token. |
 
 ## Outputs
 
 `release-tag`, `release-body` and `release-prerelease`.
 
-## Two ways to run what follows a release
+## Running what follows a release
 
-A release usually has to start another workflow: publish a package, build an image, deploy a site. GitHub does not start `on: release` or `on: push: tags` workflows when the release was created with the built-in token (`github.token`). So there are two setups:
+A release usually has to start another workflow: publish a package, build an image, deploy a site. Which event starts it depends on the token that creates the release:
 
-1. **With a personal access token.** Pass it as `github-token` and leave `dispatch-workflows` out. The release and its tag trigger other workflows as usual.
-2. **Without one.** Pass `${{ github.token }}` and name the workflows to start in `dispatch-workflows`. The next section has the setup.
+| Token given | `on: release` and `on: push: tags` | `dispatch-workflows` |
+| --- | --- | --- |
+| Personal access token (or any token but the built-in one) | GitHub starts them | Skipped, with a notice in the log |
+| Built-in `github.token` | [GitHub does not start them](https://docs.github.com/en/actions/how-tos/write-workflows/choose-when-workflows-run/trigger-a-workflow#triggering-a-workflow-from-a-workflow) | The action starts them with `workflow_dispatch`, which GitHub allows |
 
-Do not combine a personal access token with `dispatch-workflows` for a workflow that also runs `on: release` or on tag pushes: it would run twice.
+Only one column applies to a release, so a workflow with both triggers runs once. The action decides by comparing the token it was given with the job's own.
 
 ## Without a personal access token
-
-GitHub makes [an exception for `workflow_dispatch`](https://docs.github.com/en/actions/how-tos/write-workflows/choose-when-workflows-run/trigger-a-workflow#triggering-a-workflow-from-a-workflow): it always creates a run, even when the built-in token sends it.
 
 ### 1. The release-publish workflow
 
@@ -46,12 +46,17 @@ jobs:
     steps:
       - uses: JarvusInnovations/infra-components@channels/github-actions/release-publish/latest
         with:
-          github-token: ${{ github.token }}
+          github-token: ${{ secrets.BOT_GITHUB_TOKEN || github.token }}
           dispatch-workflows: |
             publish.yml
 ```
 
-If nothing runs after a release, leave out `dispatch-workflows` and `actions: write`.
+**The secret is the switch.** While `BOT_GITHUB_TOKEN` exists, releases work as they do with a personal token, and nothing is dispatched. Once it is gone, the built-in token is used and the action starts the workflows. GitHub returns [an empty string for a secret that is not set](https://docs.github.com/en/actions/how-tos/write-workflows/choose-what-workflows-do/use-secrets), and an empty string counts as false, so `||` moves on to `github.token`.
+
+- **An organization secret counts too.** If the organization shares a `BOT_GITHUB_TOKEN` with the repository, deleting the repository's own secret does not switch it: the organization's is used instead.
+- **An expired token does not switch it.** The secret still has a value, so the release fails until the secret is replaced or deleted.
+
+A new repository that never had the secret can pass `${{ github.token }}`. If nothing runs after a release, leave out `dispatch-workflows` and `actions: write`.
 
 ### 2. Each workflow that follows a release
 
@@ -82,7 +87,7 @@ jobs:
       # ...
 ```
 
-- **Keeping `on: release` is safe and useful.** It does not fire for a release created with the built-in token, so nothing runs twice. It still fires for a release that a person creates by hand.
+- **Keep `on: release`.** It starts the workflow while the secret exists, and later for a release that a person creates by hand. It does not cause a second run (see the table above).
 - **A workflow that runs `on: push: tags` needs the same trigger.** The built-in token's tag does not start it either. Name it in `dispatch-workflows` and add `workflow_dispatch` beside `push`.
 - **The input must be declared.** GitHub rejects a dispatch that sends an input the workflow does not have.
 
@@ -114,11 +119,12 @@ An npm [trusted publisher](https://docs.npmjs.com/trusted-publishers) is set up 
 
 ### Moving an existing repository
 
-1. Find every workflow that runs `on: release` or on a tag push, and change each as shown above.
-2. Change the release-publish workflow: the two permissions, `github.token`, and `dispatch-workflows`.
-3. Merge both changes to the working branch. They reach the release branch with the next Release PR, and that release already uses them.
-4. Check that release: the publish workflow has a run with the event `workflow_dispatch` at the new tag.
-5. Delete the token's secret from the repository once no workflow reads it, then revoke the token if nothing else uses it.
+1. Add the `workflow_dispatch` trigger to every workflow that runs `on: release` or on a tag push, as shown above.
+2. In the release-publish workflow, add the two permissions, the `||` form of the token, and `dispatch-workflows`.
+3. Merge both to the working branch, at any time. Nothing changes while the secret exists.
+4. Check what else reads the secret. Another workflow that needs it, for example to read a different private repository, breaks when it goes. In release-prepare, use `github.token` or the same `||` form.
+5. Delete the secret. If the organization has one with the same name, remove this repository's access to it as well.
+6. Check the next release: the publish workflow has one run, with the event `workflow_dispatch`, at the new tag. Then revoke the token if nothing else uses it.
 
 ### When it fails
 
