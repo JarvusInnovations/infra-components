@@ -4,16 +4,17 @@ inputs:
   github-token:
     description: >-
       Token used to create the release. With a personal access token, workflows
-      that run `on: release` start by themselves. With the built-in
-      `github.token` they do not: name them in `dispatch-workflows`.
+      that run `on: release` or on tag pushes start by themselves. With the
+      built-in `github.token` they do not: name them in `dispatch-workflows`.
     required: true
   dispatch-workflows:
     description: >-
       Optional workflow file names, separated by newlines, spaces or commas
       (e.g. `publish.yml`), to start with `workflow_dispatch` at the release tag
-      after the release is created. Each must declare a `release-tag` input. The
-      job needs `permissions` of `contents: write` and `actions: write`.
-      Default: none are started.
+      after the release is created. Used only when `github-token` is the built-in
+      token; with any other token the release event starts them. Each must
+      declare a `release-tag` input. The job needs `permissions` of
+      `contents: write` and `actions: write`. Default: none are started.
     required: false
     default: ''
 outputs:
@@ -59,3 +60,5 @@ runs:
       RELEASE_TAG: ${{ steps.configure.outputs.release-tag }}
       GH_REPO: ${{ github.repository }}
       GH_TOKEN: ${{ inputs.github-token }}
+      # the runner compares the tokens; the script sees only true or false
+      BUILT_IN_TOKEN: ${{ inputs.github-token == github.token }}
