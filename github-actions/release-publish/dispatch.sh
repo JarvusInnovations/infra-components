@@ -5,11 +5,18 @@
 # A release created with a workflow's built-in token does not trigger
 # `on: release` or `on: push: tags` workflows. A `workflow_dispatch` event does
 # start a run with that token, so the workflows that follow a release are
-# started explicitly here.
+# started explicitly here. With any other token the release event starts them, so
+# nothing is dispatched: doing both would publish twice.
 #
 # Environment: DISPATCH_WORKFLOWS, RELEASE_TAG, GH_REPO, GH_TOKEN
+#   BUILT_IN_TOKEN        'true' when GH_TOKEN is the workflow's built-in token
 #   DISPATCH_RETRY_DELAY  seconds between attempts while the new tag is not
 #                         visible to the dispatch API yet (default 5)
+
+if [[ "${BUILT_IN_TOKEN}" != 'true' ]]; then
+    echo "::notice title=No workflows dispatched::A personal token was given, so the release event will start publish workflows; nothing dispatched."
+    exit 0
+fi
 
 max_attempts=4
 failed=()
